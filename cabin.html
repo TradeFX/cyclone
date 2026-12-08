@@ -11,7 +11,7 @@
   <!-- Phosphor Icons -->
   <script src="https://unpkg.com/@phosphor-icons/web"></script>
 
-  <!-- TensorFlow.js & COCO-SSD (Lightweight Mobile Build) -->
+  <!-- TensorFlow.js & COCO-SSD -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
 
@@ -61,7 +61,7 @@
       </div>
       <div>
         <h1 class="font-orbitron text-sm sm:text-base font-bold tracking-wider text-white">NEXUS CABIN AI</h1>
-        <p class="text-[11px] text-slate-400">Interior Defense &amp; Threat Telemetry • v6.1</p>
+        <p class="text-[11px] text-slate-400">Interior Defense &amp; Threat Telemetry • v6.2</p>
       </div>
     </div>
 
@@ -172,6 +172,7 @@
     const OBJ_DETECT_INTERVAL_MS = isMobileDevice ? 450 : 180;
     const TARGET_WIDTH = isMobileDevice ? 480 : 640;
     const TARGET_HEIGHT = isMobileDevice ? 360 : 480;
+    const DETECT_SCORE_THRESHOLD = 0.25;
     const HIGH_RISK_CLASSES = new Set(['knife', 'scissors', 'baseball bat']);
 
     // ================= 2. DOM ELEMENTS =================
@@ -201,6 +202,9 @@
     const btnClearLogs = document.getElementById('btnClearLogs');
 
     // ================= 3. LOGGING & GLOBAL ERROR TRAP =================
+    let lastLoggedSignature = '';
+    let lastLoggedTime = 0;
+
     function appendLog(message, level = 'info') {
       const now = new Date().toLocaleTimeString([], { hour12: false });
       const colors = {
@@ -232,6 +236,7 @@
 
     btnClearLogs.addEventListener('click', () => {
       logContainer.innerHTML = '';
+      lastLoggedSignature = '';
     });
 
     // ================= 4. RUNTIME STATE =================
@@ -286,13 +291,13 @@
         metricBackend.textContent = activeBackend.toUpperCase();
         appendLog(`Backend ready: ${activeBackend}`, 'ok');
 
-        const modelBase = isMobileDevice ? 'lite_mobilenet_v2' : 'mobilenet_v2';
+        const modelBase = 'mobilenet_v2';
         engineStatusText.textContent = 'Downloading Weights...';
-        appendLog(`Fetching ${modelBase} model weights...`);
+        appendLog(`Fetching ${modelBase} weights (threshold ${DETECT_SCORE_THRESHOLD})...`);
 
         objectModel = await withTimeout(
           cocoSsd.load({ base: modelBase }),
-          25000,
+          45000,
           'Model download'
         );
 
@@ -427,11 +432,11 @@
           isFrameBusy = true;
           lastDetectTimestamp = timestamp;
           try {
-            const predictions = await objectModel.detect(sourceEl);
+            const predictions = await objectModel.detect(sourceEl, 10, DETECT_SCORE_THRESHOLD);
             renderDetections(predictions);
             updateFpsCounter();
           } catch (err) {
-            console.warn('Frame inference skipped:', err);
+            appendLog(`Inference error: ${err.message}`, 'warn');
           } finally {
             isFrameBusy = false;
           }
@@ -446,6 +451,7 @@
 
       let personCount = 0;
       let threatDetected = false;
+      const detectedLabels = [];
 
       predictions.forEach(pred => {
         const [x, y, w, h] = pred.bbox;
@@ -455,6 +461,8 @@
         if (label === 'person') personCount++;
         const isThreat = HIGH_RISK_CLASSES.has(label);
         if (isThreat) threatDetected = true;
+
+        detectedLabels.push(`${label} ${score}%`);
 
         const strokeColor = isThreat ? '#ff2a5f' : (label === 'person' ? '#00f0ff' : '#ffb800');
 
@@ -474,6 +482,18 @@
 
       metricPersons.textContent = personCount;
       metricObjects.textContent = predictions.length;
+
+      // Throttle repeated log lines to once every 2.5s per unique label set
+      const signature = detectedLabels.join(', ');
+      const now = performance.now();
+      if (signature && (signature !== lastLoggedSignature || now - lastLoggedTime > 2500)) {
+        lastLoggedSignature = signature;
+        lastLoggedTime = now;
+        appendLog(
+          threatDetected ? `THREAT: ${signature}` : `Detected: ${signature}`,
+          threatDetected ? 'danger' : 'info'
+        );
+      }
 
       if (threatDetected) {
         threatBadge.textContent = 'STATUS: THREAT DETECTED';
@@ -498,7 +518,6 @@
       }
     }
 
-    // Boot immediately (script is at bottom of body, so DOM is already parsed)
     initVisionEngine();
   </script>
 </body>
